@@ -12,6 +12,7 @@ FIELDS = ['task', 'source', 'sentence', 'lemma', 'form', 'start', 'end',
 
 
 def sentences(path):
+    """Read one CoNLL-U sentence at a time, ignoring non-word IDs."""
     words = []
     with Path(path).open(encoding='utf-8') as f:
         for line in f:
@@ -28,6 +29,7 @@ def sentences(path):
 
 
 def mine(paths, output):
+    """Find neuter plural -a and candidate re- occurrences."""
     counts, seen = Counter(), set()
     with open(output, 'w', encoding='utf-8', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
@@ -78,6 +80,7 @@ def read_rows(path, task):
 
 
 def exact_piece(offsets, start, end):
+    """Return a token index only when one token exactly covers the span."""
     hits = [i for i, (a, b) in enumerate(offsets) if a < b and a < end and b > start]
     if len(hits) == 1 and tuple(offsets[hits[0]]) == (start, end):
         return hits[0]
@@ -85,6 +88,7 @@ def exact_piece(offsets, start, end):
 
 
 def word_pieces(offsets, start, end):
+    """Require complete, contiguous coverage without crossing word boundaries."""
     hits = [i for i, (a, b) in enumerate(offsets) if a < b and a < end and b > start]
     cursor = start
     for i in hits:
@@ -96,6 +100,7 @@ def word_pieces(offsets, start, end):
 
 
 def extract(rows, batch_size=16, inspect=False):
+    """Yield word-level vectors and, when possible, an exact morpheme token."""
     import torch
     from transformers import BertModel, PreTrainedTokenizerFast
 
@@ -132,6 +137,7 @@ def extract(rows, batch_size=16, inspect=False):
 
 
 def evaluate(items, name):
+    """Compare representations with the same held-out-lemma folds."""
     import numpy as np
     from sklearn.dummy import DummyClassifier
     from sklearn.linear_model import LogisticRegression
@@ -181,6 +187,7 @@ def probe(path, task, batch_size):
 
 
 def pairs(batch_size):
+    """Compare agreement and order changes on the same Latin word."""
     import numpy as np
     texts = ['corpora animal tangunt', 'corpora animal tangit', 'animal corpora tangunt']
     rows = []
