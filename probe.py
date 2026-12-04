@@ -144,6 +144,9 @@ def extract(rows, batch_size=16, inspect=False):
                 print(row['sentence'], tokenizer.convert_ids_to_tokens(ids[j]))
             word = word_pieces(offsets[j], row['start'], row['end'])
             if not word or any(ids[j][i] in tokenizer.all_special_ids for i in word):
+                print(f"Skipped: {row['form']} ({row.get('lemma', '')})")
+                print('Tokens:', tokenizer.convert_ids_to_tokens(ids[j]))
+                print('Offsets:', offsets[j])
                 yield row, None, None
                 continue
             whole = (static[j, word].mean(0), context[j, word].mean(0))
@@ -164,6 +167,10 @@ def evaluate(items, name):
     groups = np.array([r['lemma'] for r, _ in items])
     labels = set(y)
     print(f'\n{name}: {len(y)} examples; {dict(Counter(y))}')
+    for label in sorted(labels):
+        lemmas = sorted(set(groups[y == label]))
+        print(f'{label}: {len(lemmas)} lemmas — {lemmas}')
+
     if len(labels) != 2 or min(len(set(groups[y == c])) for c in labels) < 3:
         print('Not enough distinct lemmas per label.')
         return

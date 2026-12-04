@@ -35,12 +35,25 @@ python probe.py mine data/la_proiel-ud-train.conllu data/la_proiel-ud-dev.conllu
 python probe.py probe contexts.csv --task case
 ```
 
-For the prefix experiment, copy `contexts.csv` to `annotated.csv`. Manually label the `prefix` rows as `BACK` or `REVERSAL`, leaving unclear or unrelated cases blank. Keep the other columns unchanged.
+For the prefix experiment, copy `contexts.csv` to `annotated.csv`:
+
+```bash
+cp contexts.csv annotated.csv
+```
+
+For rows where `task` is `prefix`, fill in the `label` column based on the sentence context:
+
+- `BACK`: return or backward movement.
+- `REVERSAL`: undoing or reversing an action.
+
+Leave unclear or unrelated cases blank. Each label needs at least three distinct lemmas for three-fold cross-validation. Keep all other columns unchanged and save the file as CSV UTF-8.
+
+Run the prefix probe after annotation:
 
 ```bash
 python probe.py probe annotated.csv --task prefix
 ```
 
-Use `--batch-size 8` with `pairs` or `probe` if memory is limited. Running `python probe.py` defaults to `pairs`.
+Use `--batch-size 8` if memory is limited. Running `python probe.py` without arguments defaults to `pairs`.
 
 See [RESULT.md](RESULT.md) for experimental data, results and limitations.
