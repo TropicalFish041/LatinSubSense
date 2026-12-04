@@ -1,7 +1,6 @@
 """Compare static and contextual Latin BERT embeddings."""
 import argparse
 import csv
-import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -29,7 +28,7 @@ def sentences(path):
 
 
 def mine(paths, output):
-    """Find neuter plural -a and candidate re- occurrences."""
+    """Find neuter plural -a and candidate re-occurrences."""
     counts, seen = Counter(), set()
     with open(output, 'w', encoding='utf-8', newline='') as f:
         writer = csv.DictWriter(f, fieldnames=FIELDS)
@@ -66,17 +65,34 @@ def mine(paths, output):
 
 
 def read_rows(path, task):
-    labels = {'case': {'Nom', 'Acc'}, 'prefix': {'BACK', 'REVERSAL'}}[task]
-    with open(path, encoding='utf-8', newline='') as f:
-        for row in csv.DictReader(f):
-            if row['task'] == task and row['label'] in labels:
-                for key in ('start', 'end', 'target_start', 'target_end'):
-                    row[key] = int(row[key])
-                s, e, a, b = (row[k] for k in ('start', 'end', 'target_start', 'target_end'))
-                if not (0 <= s <= a < b <= e <= len(row['sentence'])
-                        and row['sentence'][s:e] == row['form']):
-                    raise ValueError(f'Invalid span: {row}')
-                yield row
+    allowed = {'case': {'Nom', 'Acc'}, 'prefix': {'BACK', 'REVERSAL'}}
+    with open(path, encoding='utf-8-sig', newline='') as f:
+        reader = csv.DictReader(f)
+        if reader.fieldnames != FIELDS:
+            raise ValueError('Invalid CSV header. Keep the original columns.')
+
+        for row in reader:
+            kind = row['task']
+            label = row['label']
+            if None in row or any(v is None for v in row.values()):
+                raise ValueError(f'Malformed CSV row {reader.line_num}.')
+            if kind not in allowed:
+                raise ValueError(f'Invalid task {kind!r} on row {reader.line_num}. '
+                                 'Put BACK or REVERSAL in the label column.')
+            if label and label not in allowed[kind]:
+                raise ValueError(f'Invalid label {label!r} on row {reader.line_num}.')
+            if kind != task or not label:
+                continue
+            for key in ('start', 'end', 'target_start', 'target_end'):
+                row[key] = int(row[key])
+
+            s, e, a, b = (row[k] for k in ('start', 'end', 'target_start', 'target_end'))
+            expected = 'a' if task == 'case' else 're'
+
+            if not (0 <= s <= a < b <= e <= len(row['sentence']) and row['sentence'][s:e] == row['form']
+                    and row['sentence'][a:b].lower() == expected):
+                raise ValueError(f'Invalid span on row {reader.line_num}: {row}')
+            yield row
 
 
 def exact_piece(offsets, start, end):
@@ -161,14 +177,24 @@ def evaluate(items, name):
                                 ('contextual', X[1], LogisticRegression(max_iter=1000))]:
         scores = [f1_score(y[te], clf.fit(vectors[tr], y[tr]).predict(vectors[te]),
                            average='macro') for tr, te in folds]
-        print(f'{label}: macro-F1 = {np.mean(scores):.3f}')
+        print(f'{label}: macro-F1 = '
+              f'{np.mean(scores):.3f} +/- {np.std(scores):.3f}')
 
 
 def probe(path, task, batch_size):
-    rows = list(read_rows(path, task))
+    try:
+        rows = list(read_rows(path, task))
+    except FileNotFoundError:
+        raise SystemExit(f'{path} not found. Run mine first or check the CSV path.')
+    except UnicodeDecodeError:
+        raise SystemExit(f'{path} is not valid UTF-8. Rebuild from contexts.csv '
+                         'and save as CSV UTF-8.')
+    except ValueError as e:
+        raise SystemExit(f'Invalid CSV: {e}')
     if not rows:
-        print('No labelled examples. Annotate prefix candidates before probing.')
+        print(f'No labelled {task} examples. ''For prefix, fill the label column.')
         return
+
     whole, exact = [], defaultdict(list)
     coverage = Counter()
     for row, word, piece in extract(rows, batch_size):
@@ -181,6 +207,13 @@ def probe(path, task, batch_size):
             exact[token_id].append((row, vectors))
             coverage[row['label'], 'exact'] += 1
     print('Alignment coverage:', dict(coverage))
+    for label in sorted({r['label'] for r in rows}):
+        total = coverage[label, 'total']
+        aligned = coverage[label, 'exact']
+        print(
+            f'{label}: {aligned}/{total} '
+            f'({aligned / total:.1%}) exact alignment'
+        )
     evaluate(whole, 'Whole-word pooling (not isolated morphemes)')
     for token_id, items in sorted(exact.items()):
         evaluate(items, f'Exact morpheme: token ID {token_id}')
@@ -195,40 +228,46 @@ def pairs(batch_size):
         s = text.index('corpora')
         e = s + len('corpora')
         rows.append(dict(sentence=text, form='corpora', start=s, end=e,
-                         target_start=e-1, target_end=e))
+                         target_start=e - 1, target_end=e))
     items = list(extract(rows, batch_size, inspect=True))
     for name, vectors in [('whole word', [x[1] for x in items]),
                           ('exact -a', [x[2][1:] if x[2] else None for x in items])]:
-        if any(v is None for v in vectors) or (name == 'exact -a' and
-                len({x[2][0] for x in items}) != 1):
+        if any(v is None for v in vectors) or (name == 'exact -a' and len({x[2][0] for x in items}) != 1):
             print(f'{name}: no comparable alignment')
             continue
         for k, kind in enumerate(('static', 'contextual')):
             a, b, c = [v[k] for v in vectors]
+
             def cosine(x, y):
                 denom = np.linalg.norm(x) * np.linalg.norm(y)
                 return float(np.dot(x, y) / denom) if denom else float('nan')
+
             print(f'{name}, {kind}: agreement={cosine(a, b):.4f}, order={cosine(a, c):.4f}')
 
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    sub = parser.add_subparsers(dest='command', required=True)
+    sub = parser.add_subparsers(dest='command')
+
     m = sub.add_parser('mine')
     m.add_argument('files', nargs='+', type=Path)
     m.add_argument('--output', default='contexts.csv')
+
     p = sub.add_parser('probe')
     p.add_argument('csv')
     p.add_argument('--task', choices=['case', 'prefix'], default='case')
-    p.add_argument('--batch-size', type=int, default=16)
-    d = sub.add_parser('pairs')
-    d.add_argument('--batch-size', type=int, default=16)
-    argv = sys.argv[1:] if argv is None else argv
-    args = parser.parse_args(argv or ['pairs'])
+
+    for command in (p, sub.add_parser('pairs')):
+        command.add_argument('--batch-size', type=int, default=16)
+
+    parser.set_defaults(command='pairs', batch_size=16)
+    args = parser.parse_args(argv)
+
+    if args.batch_size <= 0:
+        parser.error('--batch-size must be positive')
+
     if args.command == 'mine':
         mine(args.files, args.output)
-    elif args.batch_size <= 0:
-        parser.error('--batch-size must be positive')
     elif args.command == 'probe':
         probe(args.csv, args.task, args.batch_size)
     else:
